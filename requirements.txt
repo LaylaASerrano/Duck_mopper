@@ -4,3 +4,6 @@ idna==3.20
 numpy==2.4.6
 requests==2.34.2
 urllib3==2.8.0
+paho-mqtt>=2.1
+# picamera2 is NOT installed from pip. On the Pi: sudo apt install python3-picamera2
+# and create the venv with: python3 -m venv --system-site-packages .venv
