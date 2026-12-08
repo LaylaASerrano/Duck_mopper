@@ -168,21 +168,42 @@ void setupServos(){
 
 
 // -------------- sensor ---------------
-float readDistCm(){
+// Interrupt-driven: the echo pin's rising and falling edges are timed in an ISR,
+// so nothing blocks waiting for the echo (pulseIn could freeze loop() for 30 ms).
+const unsigned long ECHO_TIMEOUT_US = 30000;   // longer than this = no echo (30 ms = 5 m)
+
+volatile unsigned long echoStart_us = 0;
+volatile unsigned long echoWidth_us = 0;
+volatile bool echoDone = false;
+volatile unsigned long echoEdges = 0;   // for the hardware test: should be 2 per ping
+
+void IRAM_ATTR echoIsr(){
+    echoEdges = echoEdges + 1;
+    if (digitalRead(ECHO_PIN)) {
+        echoStart_us = micros();
+    } else {
+        echoWidth_us = micros() - echoStart_us;
+        echoDone = true;
+    }
+}
+
+void triggerPing(){
+    echoDone = false;
     digitalWrite(TRIG_PIN, LOW);
     delayMicroseconds(2);
     digitalWrite(TRIG_PIN, HIGH);
     delayMicroseconds(10);
     digitalWrite(TRIG_PIN, LOW);
-
-    unsigned long us = pulseIn(ECHO_PIN, HIGH, 30000); // 30 ms = 5 m
-    return (us == 0 ? -1 : us * 0.0343f / 2.0f);
 }
 
+// Every SENS_INT: read the previous ping's result (it had SENS_INT to come back),
+// then send the next ping.
 void updateSensor(){
     if (millis() - lastSensorRead >= SENS_INT){
         lastSensorRead = millis();
-        lastDist = readDistCm();
+        bool ok = echoDone && echoWidth_us <= ECHO_TIMEOUT_US;
+        lastDist = ok ? echoWidth_us * 0.0343f / 2.0f : -1;
+        triggerPing();
     }
 }
 
@@ -192,8 +213,11 @@ bool obstacleDetected(){
 
 void setupSensor(){
     pinMode(TRIG_PIN, OUTPUT);
-    pinMode(ECHO_PIN, INPUT);
+    // Pulldown: if the echo wire is loose or the sensor has no 5 V, a floating pin
+    // fires the interrupt nonstop and freezes loop(). This holds it low instead.
+    pinMode(ECHO_PIN, INPUT_PULLDOWN);
     digitalWrite(TRIG_PIN, LOW);
+    attachInterrupt(digitalPinToInterrupt(ECHO_PIN), echoIsr, CHANGE);
 }
 
 // ---------------- state machine ----------------
@@ -362,9 +386,13 @@ void networkTask(void*){
             mqtt.loop();
             if (millis() - lastSend >= TELEMETRY_INT){
                 lastSend = millis();
-                char buf[80];
-                snprintf(buf, sizeof(buf), "{\"dist_cm\":%.1f,\"state\":\"%s\"}",
-                         lastDist, stateName(state));
+                float dist = lastDist;      // one read: loop() on the other core writes it
+                char buf[160];
+                snprintf(buf, sizeof(buf),
+                         "{\"node\":\"node1\",\"uptime_ms\":%lu,\"dist_cm\":%.1f,"
+                         "\"state\":\"%s\",\"err\":%s}",
+                         millis(), dist, stateName(state),
+                         dist < 0 ? "\"no_echo\"" : "null");
                 mqtt.publish(TOPIC_TELEMETRY, buf);
             }
         }
@@ -403,11 +431,13 @@ void setup(){
 #ifdef HARDWARE_TEST
 // --------- hardware test: runs each part in turn and prints what should be happening
 void testSensor(unsigned long ms){
-    Serial.println("-- sensor (-1 = no echo)");
+    Serial.println("-- sensor (-1 = no echo; edges should be 2 per ping)");
     unsigned long start = millis();
     while (millis() - start < ms){
+        noInterrupts(); unsigned long edges = echoEdges; echoEdges = 0; interrupts();
         updateSensor();
-        Serial.printf("%.1f cm%s\n", lastDist, obstacleDetected() ? "  OBSTACLE" : "");
+        Serial.printf("%.1f cm  edges=%lu  echo pin=%d%s\n", lastDist, edges,
+                      digitalRead(ECHO_PIN), obstacleDetected() ? "  OBSTACLE" : "");
         delay(250);
     }
 }
@@ -467,11 +497,11 @@ void loop(){
     testMove("spin left", spinLeft);
     testMove("spin right", spinRight);
 
-    // testServo("broom", broom_serv);
-    // testServo("sponge 1", sponge1_serv);
-    // testServo("sponge 2", sponge2_serv);
+    testServo("broom", broom_serv);
+    testServo("sponge 1", sponge1_serv);
+    testServo("sponge 2", sponge2_serv);
 
-    // testScrubbers(4000);
+    testScrubbers(4000);
 
     Serial.println("== cycle done ==");
     delay(2000);

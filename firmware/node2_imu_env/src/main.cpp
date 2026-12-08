@@ -34,8 +34,10 @@ Adafruit_BME280 bme;
 
 // TODO A3: setupBme() / readBme()
 
+const uint8_t BME_ADDR = 0x76, IMU_ADDR = 0x68;
+
 bool setupBme(){
-    return bme.begin(0x76);
+    return bme.begin(BME_ADDR);
 }
 
 bmeReading readBme(){
@@ -107,9 +109,44 @@ void checkTilt(){
 
 }
 
+// ----------- Sensor health ----------
+// Checked once a second, so a sensor that's missing or unplugged while running is
+// reported over MQTT (and set up again when it's plugged back in) instead of
+// freezing the node.
+const uint32_t HEALTH_INT_MS = 1000;
+volatile bool bmeOk = false, imuOk = false;
+
+bool present(uint8_t addr){
+    Wire.beginTransmission(addr);
+    return Wire.endTransmission() == 0;
+}
+
+void checkSensors(){
+    bool bmeHere = present(BME_ADDR), imuHere = present(IMU_ADDR);
+    if (bmeHere && !bmeOk) bmeOk = setupBme();
+    if (imuHere && !imuOk) imuOk = setupImu();
+    if (!bmeHere && bmeOk) Serial.println("bme lost");
+    if (!imuHere && imuOk) Serial.println("imu lost");
+    if (!bmeHere) bmeOk = false;
+    if (!imuHere) imuOk = false;
+}
+
 // TODO A7: WiFi + MQTT (see node 1's networkTask)
 // Latest temp/humidity for telemetry, written by loop() every 500 ms
 volatile float lastTempC = NAN, lastHumidity = NAN;
+
+// JSON has no NaN: a missing reading goes out as null
+void jsonNum(char* out, size_t n, float v){
+    if (isnan(v)) snprintf(out, n, "null");
+    else snprintf(out, n, "%.1f", v);
+}
+
+const char* errJson(){
+    if (!imuOk) return "\"imu_missing\"";
+    if (!bmeOk) return "\"bme_missing\"";
+    if (isnan(lastTempC) || isnan(lastHumidity)) return "\"bme_read_fail\"";
+    return "null";
+}
 
 #ifdef HAVE_SECRETS
 const char* TOPIC_NODE1_CMD = "duckmopper/node1/cmd";
@@ -147,11 +184,17 @@ void networkTask(void*){
             }
             if (millis() - lastSend >= TELEMETRY_INT){
                 lastSend = millis();
-                char buf[112];
+                char t[12], h[12], p[12], r[12], buf[200];
+                jsonNum(t, sizeof(t), lastTempC);
+                jsonNum(h, sizeof(h), lastHumidity);
+                jsonNum(p, sizeof(p), pitchDeg);
+                jsonNum(r, sizeof(r), rollDeg);
                 snprintf(buf, sizeof(buf),
-                         "{\"temp_c\":%.1f,\"humidity\":%.1f,\"pitch\":%.1f,\"roll\":%.1f,\"tilted\":%s}",
-                         lastTempC, lastHumidity, pitchDeg, rollDeg,
-                         tiltTripped ? "true" : "false");
+                         "{\"node\":\"node2\",\"uptime_ms\":%lu,\"temp_c\":%s,"
+                         "\"humidity_pct\":%s,\"pitch_deg\":%s,\"roll_deg\":%s,"
+                         "\"tilted\":%s,\"err\":%s}",
+                         millis(), t, h, p, r,
+                         tiltTripped ? "true" : "false", errJson());
                 mqtt.publish(TOPIC_TELEMETRY, buf);
             }
         }
@@ -187,8 +230,9 @@ void setup(){
     scanI2C();      // before the sensor checks so it still runs if one is missing
 #endif
 
-    if(!setupBme()) {Serial.println("bme not found"); while(1);}
-    if(!setupImu()) {Serial.println("imu not found"); while(1);}
+    checkSensors();     // a missing sensor is reported over MQTT, not a halt
+    if(!bmeOk) Serial.println("bme not found");
+    if(!imuOk) Serial.println("imu not found");
 
 #ifndef HARDWARE_TEST
     startNetwork();
@@ -200,18 +244,27 @@ void loop(){
 }
 #else
 void loop(){
-    static uint32_t lastImu = 0, lastPrint = 0;
+    static uint32_t lastImu = 0, lastPrint = 0, lastHealth = 0;
     uint32_t now = millis();
+
+    if(now - lastHealth >= HEALTH_INT_MS){
+        lastHealth = now;
+        checkSensors();
+    }
 
     if(now - lastImu >= 10){            // 100 Hz IMU + filter + tilt check
         lastImu = now;
-        updateAttitude(readImu());
-        checkTilt();
+        if(imuOk){
+            updateAttitude(readImu());
+            checkTilt();
+        } else {
+            pitchDeg = rollDeg = NAN;   // unknown, sent as null
+        }
     }
 
     if(now - lastPrint >= 500){         // 2 Hz print (later: MQTT telemetry)
         lastPrint = now;
-        bmeReading env = readBme();
+        bmeReading env = bmeOk ? readBme() : bmeReading{NAN, NAN};
         lastTempC = env.tempC;
         lastHumidity = env.humidity;
         Serial.printf("T %.1f H %.1f | pitch %.1f roll %.1f %s\n",

@@ -32,6 +32,7 @@ class Navigator:
         # Latest data: written by the MQTT thread, read by update()
         self.node1_state = "STOPPED"    # from node 1 telemetry
         self.tilted = False             # from node 2 telemetry
+        self.imu_ok = False             # node 2 reports err "imu_missing" without it
         self.last_node2_s = 0.0         # time.monotonic() of node 2's last message
         self.estop_sent = False         # so it e-stops once, not every loop
 
@@ -71,6 +72,7 @@ class Navigator:
                 self.estop_sent = False
         elif msg.topic == TOPIC_NODE2_TELEMETRY:
             self.tilted = bool(data.get("tilted", False))
+            self.imu_ok = data.get("err") != "imu_missing"
 
     def handle_cmd(self, cmd):
         if cmd == "stop":
@@ -98,6 +100,8 @@ class Navigator:
             return "robot is tilted"
         if time.monotonic() - self.last_node2_s > TELEMETRY_TIMEOUT_S:
             return "no data from node 2 (tilt sensor)"
+        if not self.imu_ok:
+            return "node 2's IMU is missing, can't check tilt"
         return None
 
     def update(self):

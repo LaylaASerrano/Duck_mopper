@@ -15,15 +15,33 @@ VISION_INTERVAL_S = 0.5     # one CLIP check every this long (each takes a while
 
 def vision_loop(client, stop):
     """Camera -> CLIP -> publish the result. Runs in its own thread."""
-    det = SpillDetector()       # slow: loads the model
-    cam = Camera()
-    cam.start()
+    def publish(spill, score, err=None):
+        client.publish(TOPIC_SPILL, json.dumps(
+            {"node": "vision", "spill": spill, "score": score, "err": err}))
+
+    try:
+        det = SpillDetector()   # slow: loads the model
+        cam = Camera()
+        cam.start()
+    except Exception as e:
+        # No camera / no model: keep reporting it so the dashboard shows why
+        print(f"vision: can't start: {e}")
+        while not stop.wait(5):
+            publish(None, None, f"start failed: {e}")
+        return
+
     was_spill = False
     try:
         while not stop.is_set():
-            score = det.spill_score(cam.read())
+            try:
+                score = det.spill_score(cam.read())
+            except Exception as e:
+                print(f"vision: frame failed: {e}")
+                publish(None, None, f"frame failed: {e}")
+                stop.wait(1)
+                continue
             spill = score > SPILL_THRESHOLD
-            client.publish(TOPIC_SPILL, json.dumps({"spill": spill, "score": round(score, 2)}))
+            publish(spill, round(score, 2))
             if spill != was_spill:
                 print(f"vision: {'SPILL' if spill else 'clear'} ({score:.2f})")
                 was_spill = spill

@@ -1,10 +1,13 @@
-# MQTT: receives every duckmopper message, time-stamps it, and stores it in SQLite
-# for the dashboard to read.
+# MQTT: receives every duckmopper message, time-stamps it, and stores it in SQLite.
+# Columns: ts (Pi receive time, Unix seconds), node (from the topic: node1, node2,
+# nav, vision), topic, payload (raw), err (the message's "err" field, if any).
 import sqlite3
 import time
 from pathlib import Path
 
 import paho.mqtt.client as mqtt
+
+from navigation import parse_json
 
 # ----------- Constants ----------
 MQTT_HOST = "localhost"
@@ -17,8 +20,12 @@ class Gateway:
     def __init__(self, db_path=DB_PATH):
         # MQTT callbacks run on paho's thread, not the one that opened the DB
         self.db = sqlite3.connect(db_path, check_same_thread=False)
+        # A log from before the node/err columns: keep it, start a new table
+        cols = [row[1] for row in self.db.execute("PRAGMA table_info(messages)")]
+        if cols and "node" not in cols:
+            self.db.execute("ALTER TABLE messages RENAME TO messages_old")
         self.db.execute("CREATE TABLE IF NOT EXISTS messages "
-                        "(ts REAL, topic TEXT, payload TEXT)")
+                        "(ts REAL, node TEXT, topic TEXT, payload TEXT, err TEXT)")
         self.db.commit()
 
         self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
@@ -42,8 +49,15 @@ class Gateway:
         print("gateway: MQTT connected")
 
     def on_message(self, client, userdata, msg):
-        self.db.execute("INSERT INTO messages VALUES (?, ?, ?)",
-                        (time.time(), msg.topic, msg.payload.decode(errors="replace")))
+        text = msg.payload.decode(errors="replace")
+        node = (msg.topic.split("/") + [""])[1]     # duckmopper/<node>/...
+        try:
+            data = parse_json(text)
+            err = data.get("err") if isinstance(data, dict) else None
+        except ValueError:
+            err = None                          # plain text: "online", "start", ...
+        self.db.execute("INSERT INTO messages VALUES (?, ?, ?, ?, ?)",
+                        (time.time(), node, msg.topic, text, err))
         self.db.commit()
 
 

@@ -87,11 +87,14 @@ PAGE = """<!DOCTYPE html>
            border-radius: 6px; color: #fff; cursor: pointer; }
   #start { background: #2e7d32; }  #stop { background: #c62828; }
   #log { min-height: 1.2em; }
+  #alert { display: none; background: #c62828; color: #fff; font-size: 1.3rem;
+           font-weight: 600; padding: .8rem 1rem; border-radius: 8px; margin-bottom: 1rem; }
 </style></head>
 <body>
 <h1>Duck Mopper</h1>
 <div><button id="start">Start</button><button id="stop">Stop</button></div>
 <p id="log" class="dim"></p>
+<div id="alert"></div>
 <div class="cards" id="cards"></div>
 <script>
 const STALE_S = 3;          // nodes send every 0.5 s
@@ -103,13 +106,14 @@ function get(topic, staleS = STALE_S) {
   return m && data.now - m.ts <= staleS ? m.payload : null;
 }
 const num = (v, unit) => (typeof v === "number" ? v.toFixed(1) + unit : "–");
+const errRow = m => ["Error", m.err ?? "none", m.err ? "bad" : "ok"];
 
 // Online/offline row, then either "no data" or the rows built from fresh telemetry
 function nodeRows(node, telemetryRows) {
   const online = data.topics[`duckmopper/${node}/status`]?.payload === "online";
   const t = get(`duckmopper/${node}/telemetry`);
   return [["Status", online ? "online" : "offline", online ? "ok" : "bad"],
-          ...(t ? telemetryRows(t) : [["Telemetry", "no data", "bad"]])];
+          ...(t ? [...telemetryRows(t), errRow(t)] : [["Telemetry", "no data", "bad"]])];
 }
 
 function render() {
@@ -119,14 +123,19 @@ function render() {
       ["Distance", t.dist_cm < 0 ? "no echo" : num(t.dist_cm, " cm")]])],
     ["Node 2 (IMU / env)", nodeRows("node2", t => [
       ["Tilted", t.tilted ? "YES" : "no", t.tilted ? "bad" : "ok"],
-      ["Pitch", num(t.pitch, "°")], ["Roll", num(t.roll, "°")],
-      ["Temperature", num(t.temp_c, " °C")], ["Humidity", num(t.humidity, " %")]])],
+      ["Pitch", num(t.pitch_deg, "°")], ["Roll", num(t.roll_deg, "°")],
+      ["Temperature", num(t.temp_c, " °C")], ["Humidity", num(t.humidity_pct, " %")]])],
   ];
 
   const v = get("duckmopper/vision/spill", VISION_STALE_S);
-  cards.push(["Camera", v ? [["Spill", v.spill ? "YES" : "no", v.spill ? "bad" : "ok"],
-                             ["Score", v.score.toFixed(2)]]
-                          : [["Camera", "no data", "bad"]]]);
+  cards.push(["Camera", !v ? [["Camera", "no data", "bad"]] : v.err ? [errRow(v)] :
+    [["Spill", v.spill ? "YES" : "no", v.spill ? "bad" : "ok"],
+     ["Score", v.score.toFixed(2)], errRow(v)]]);
+
+  // The ML result as an alert, not just a row
+  const alert = document.getElementById("alert");
+  alert.textContent = v?.spill ? `Spill detected (score ${v.score.toFixed(2)})` : "";
+  alert.style.display = v?.spill ? "block" : "none";
 
   const root = document.getElementById("cards");
   root.replaceChildren(...cards.map(([title, rows]) => {
