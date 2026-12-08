@@ -27,6 +27,7 @@ On a tilt past 30° for 200 ms, node 2 publishes `estop` to `duckmopper/node1/cm
 |---|---|---|---|
 | `duckmopper/nav/cmd` | to navigation | `start` or `stop` | QoS 1. From the dashboard. `start` is refused if the robot is tilted or node 2 is silent. |
 | `duckmopper/nav/log` | from navigation | text, e.g. `start refused, robot is tilted` | What navigation did and why. Shown on the dashboard. |
+| `duckmopper/nav/object` | from navigation | `{"node":"nav","dist_cm":38.2}` | Once each time node 1 goes from `DRIVING` into its back-up-and-turn (it saw an object). The Pi plays `sounds/quack.mp3`, and the dashboard quacks on the laptop if its Sound button is on. |
 | `duckmopper/vision/spill` | from vision | `{"node":"vision","spill":true,"score":0.73,"err":null}` | About every 0.5 s, plus however long CLIP takes. If the camera or model fails, `spill` and `score` are `null` and `err` says why. |
 
 Navigation sends `estop` to node 1 if node 2 reports a tilt, reports `imu_missing`, or sends nothing for 2 s while node 1 is running. The gateway logs every `duckmopper/#` message to `duckmopper.db` (table `messages`: `ts`, `node`, `topic`, `payload`, `err`).

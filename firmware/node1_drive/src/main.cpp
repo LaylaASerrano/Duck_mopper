@@ -49,6 +49,7 @@ const float DETECT_CM = 50.0;
 
 // emergency stop: momentary button from this pin to GND
 const int ESTOP_PIN = 27;
+const int BOOT_BTN_PIN = 0;    // the board's BOOT button works the same as the e-stop button
 const unsigned long RESUME_HOLD = 2000;   // hold this long to start from STOPPED
 const unsigned long RELEASE_TIME = 50;    // must read released this long (debounce)
 
@@ -308,7 +309,8 @@ unsigned long btnDownAt = 0;
 unsigned long btnUpAt = 0;
 
 void updateEStop(){
-    if (digitalRead(ESTOP_PIN) == HIGH){
+    bool pressed = digitalRead(ESTOP_PIN) == LOW || digitalRead(BOOT_BTN_PIN) == LOW;
+    if (!pressed){
         if (btnUpAt == 0) btnUpAt = millis();
         if (millis() - btnUpAt >= RELEASE_TIME) btnWasUp = true;
         btnDownAt = 0;
@@ -332,6 +334,7 @@ void updateEStop(){
 
 void setupEStop(){
     pinMode(ESTOP_PIN, INPUT_PULLUP);
+    pinMode(BOOT_BTN_PIN, INPUT_PULLUP);
 }
 
 // ---------------- WiFi and MQTT ----------------
@@ -426,7 +429,7 @@ void setup(){
     Serial.println("Setup done. Hardware test: type a key in the serial monitor.");
 #else
     startNetwork();
-    Serial.println("Setup done. Hold the button 2 s or send MQTT start.");
+    Serial.println("Setup done. Hold BOOT (or the e-stop button) 2 s, or send MQTT start.");
 #endif
 }
 

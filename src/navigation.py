@@ -19,6 +19,7 @@ TOPIC_NODE1_TELEMETRY = "duckmopper/node1/telemetry"
 TOPIC_NODE2_TELEMETRY = "duckmopper/node2/telemetry"
 TOPIC_NAV_CMD         = "duckmopper/nav/cmd"      # from dashboard: "start" / "stop"
 TOPIC_NAV_LOG         = "duckmopper/nav/log"      # what navigation did and why, for the dashboard
+TOPIC_NAV_OBJECT      = "duckmopper/nav/object"   # node 1 saw an object; the dashboard quacks
 
 LOOP_HZ = 10                    # safety checks per second
 TELEMETRY_TIMEOUT_S = 2.0       # node 2 sends every 0.5 s; this long with nothing = lost
@@ -77,7 +78,9 @@ class Navigator:
             # Node 1 left DRIVING for its back-up-and-turn: it saw an object.
             # Telemetry is every 500 ms, so it may already be past PAUSE_BEFORE_BACKUP.
             if prev == "DRIVING" and self.node1_state in AVOID_STATES:
-                sound.play()
+                sound.play()                                    # Pi speaker
+                client.publish(TOPIC_NAV_OBJECT, json.dumps(    # dashboard (laptop speaker)
+                    {"node": "nav", "dist_cm": data.get("dist_cm")}))
             if self.node1_state == "STOPPED":
                 self.estop_sent = False
         elif msg.topic == TOPIC_NODE2_TELEMETRY:

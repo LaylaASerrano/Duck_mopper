@@ -6,9 +6,10 @@ import threading
 import time
 
 import paho.mqtt.client as mqtt
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, send_file
 
-from navigation import MQTT_HOST, MQTT_PORT, TOPIC_NAV_CMD, parse_json
+from navigation import MQTT_HOST, MQTT_PORT, TOPIC_NAV_CMD, TOPIC_NAV_OBJECT, parse_json
+from sound import QUACK
 
 # ----------- Constants ----------
 HTTP_HOST = "0.0.0.0"       # listen on every network interface, not just the Pi itself
@@ -21,6 +22,9 @@ class Dashboard:
         # topic -> {"payload": parsed JSON or plain text, "ts": time.time()}
         # Written by the MQTT thread, read by Flask
         self.latest = {}
+        # How many objects node 1 has seen. A count, not just the latest message, so
+        # the page (polling once a second) quacks once per object even if two come close.
+        self.objects = 0
 
         self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
         self.client.on_connect = self.on_connect
@@ -30,6 +34,7 @@ class Dashboard:
         self.app.add_url_rule("/", view_func=lambda: PAGE)
         self.app.add_url_rule("/api/state", view_func=self.api_state)
         self.app.add_url_rule("/api/cmd", view_func=self.api_cmd, methods=["POST"])
+        self.app.add_url_rule("/quack.mp3", "quack", lambda: send_file(QUACK))
         logging.getLogger("werkzeug").setLevel(logging.WARNING)    # no log line per poll
 
     def start(self):
@@ -57,9 +62,11 @@ class Dashboard:
         except ValueError:
             payload = text      # "online", "start", nav log lines, ...
         self.latest[msg.topic] = {"payload": payload, "ts": time.time()}
+        if msg.topic == TOPIC_NAV_OBJECT:
+            self.objects += 1
 
     def api_state(self):
-        return jsonify(now=time.time(), topics=dict(self.latest))
+        return jsonify(now=time.time(), topics=dict(self.latest), objects=self.objects)
 
     def api_cmd(self):
         cmd = (request.get_json(silent=True) or {}).get("cmd")
@@ -85,21 +92,41 @@ PAGE = """<!DOCTYPE html>
   .dim { color: #888; }
   button { font-size: 1.2rem; padding: .6rem 1.6rem; margin-right: .5rem; border: 0;
            border-radius: 6px; color: #fff; cursor: pointer; }
-  #start { background: #2e7d32; }  #stop { background: #c62828; }
+  #start { background: #2e7d32; }  #stop { background: #c62828; }  #sound { background: #555; }
   #log { min-height: 1.2em; }
   #alert { display: none; background: #c62828; color: #fff; font-size: 1.3rem;
            font-weight: 600; padding: .8rem 1rem; border-radius: 8px; margin-bottom: 1rem; }
 </style></head>
 <body>
 <h1>Duck Mopper</h1>
-<div><button id="start">Start</button><button id="stop">Stop</button></div>
+<div><button id="start">Start</button><button id="stop">Stop</button><button id="sound">Sound: off</button></div>
 <p id="log" class="dim"></p>
 <div id="alert"></div>
 <div class="cards" id="cards"></div>
 <script>
 const STALE_S = 3;          // nodes send every 0.5 s
 const VISION_STALE_S = 10;  // CLIP is slow on a Pi
-let data = {now: 0, topics: {}};
+let data = {now: 0, topics: {}, objects: 0};
+
+// Quack on this computer's speakers when node 1 sees an object. Browsers only allow
+// sound after a click on the page, hence the Sound button.
+const quack = new Audio("/quack.mp3");
+let soundOn = false;
+let lastObjects = null;     // null until the first poll, so opening the page doesn't quack
+function playQuack() {
+  quack.currentTime = 0;
+  quack.play().catch(() => {});
+}
+document.getElementById("sound").onclick = e => {
+  soundOn = !soundOn;
+  e.target.textContent = `Sound: ${soundOn ? "on" : "off"}`;
+  e.target.style.background = soundOn ? "#1565c0" : "#555";
+  if (soundOn) playQuack();   // test quack, and unlocks sound in the browser
+};
+function checkObjects() {
+  if (lastObjects !== null && data.objects > lastObjects && soundOn) playQuack();
+  lastObjects = data.objects;
+}
 
 function get(topic, staleS = STALE_S) {
   const m = data.topics[topic];
@@ -120,7 +147,8 @@ function render() {
   const cards = [
     ["Node 1 (drive)", nodeRows("node1", t => [
       ["State", t.state, t.state === "STOPPED" ? "dim" : "ok"],
-      ["Distance", t.dist_cm < 0 ? "no echo" : num(t.dist_cm, " cm")]])],
+      ["Distance", t.dist_cm < 0 ? "no echo" : num(t.dist_cm, " cm")],
+      ["Objects seen", data.objects]])],
     ["Node 2 (IMU / env)", nodeRows("node2", t => [
       ["Tilted", t.tilted ? "YES" : "no", t.tilted ? "bad" : "ok"],
       ["Pitch", num(t.pitch_deg, "°")], ["Roll", num(t.roll_deg, "°")],
@@ -165,6 +193,7 @@ function render() {
 async function poll() {
   try {
     data = await (await fetch("/api/state")).json();
+    checkObjects();
     render();
   } catch (e) {
     document.getElementById("log").textContent = "can't reach the dashboard server";
