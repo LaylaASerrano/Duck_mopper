@@ -20,6 +20,26 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+## Speaker (NS4168 I2S amp)
+
+| Amp pin | Pi |
+|---|---|
+| VDD / VIN | 5 V (pin 2) |
+| GND | GND (pin 6) |
+| BCLK | GPIO 18 (pin 12) |
+| LRCLK / WS | GPIO 19 (pin 35) |
+| SDATA / DIN | GPIO 21 (pin 40) |
+
+Speaker goes on the amp's two speaker outputs only (never to GND). Then, once:
+
+```
+bash scripts/setup_audio.sh     # installs mpg123, turns on I2S audio
+sudo reboot
+```
+
+The Pi quacks (`sounds/quack.mp3`) when node 1 sees an object. Too loud: lower
+`VOLUME` in `src/sound.py`.
+
 ## Test, one piece at a time
 
 ```
