@@ -8,6 +8,8 @@ import time
 
 import paho.mqtt.client as mqtt
 
+import sound
+
 # ----------- Constants ----------
 MQTT_HOST = "localhost"         # broker runs on the Pi (mosquitto.conf)
 MQTT_PORT = 1883
@@ -20,6 +22,9 @@ TOPIC_NAV_LOG         = "duckmopper/nav/log"      # what navigation did and why,
 
 LOOP_HZ = 10                    # safety checks per second
 TELEMETRY_TIMEOUT_S = 2.0       # node 2 sends every 0.5 s; this long with nothing = lost
+
+# Node 1's obstacle-avoidance states (it enters these when the ultrasonic sees something)
+AVOID_STATES = ("PAUSE_BEFORE_BACKUP", "BACKUP", "TURNING", "PAUSE_AFTER_TURN")
 
 
 def parse_json(text):
@@ -67,7 +72,12 @@ class Navigator:
             print(f"nav: bad JSON on {msg.topic}: {text!r}")
             return
         if msg.topic == TOPIC_NODE1_TELEMETRY:
+            prev = self.node1_state
             self.node1_state = data.get("state", self.node1_state)
+            # Node 1 left DRIVING for its back-up-and-turn: it saw an object.
+            # Telemetry is every 500 ms, so it may already be past PAUSE_BEFORE_BACKUP.
+            if prev == "DRIVING" and self.node1_state in AVOID_STATES:
+                sound.play()
             if self.node1_state == "STOPPED":
                 self.estop_sent = False
         elif msg.topic == TOPIC_NODE2_TELEMETRY:
