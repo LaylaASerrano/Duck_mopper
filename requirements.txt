@@ -1,9 +1,15 @@
 certifi==2026.10.23
 charset-normalizer==3.5.2
 idna==3.20
-numpy==2.4.6
 requests==2.34.2
 urllib3==2.8.0
 paho-mqtt>=2.1
+flask
 # picamera2 is NOT installed from pip. On the Pi: sudo apt install python3-picamera2
 # and create the venv with: python3 -m venv --system-site-packages .venv
+# numpy is not pinned on purpose: on the Pi the venv uses the system numpy that
+# picamera2 was built against. A pip-installed numpy 2 breaks picamera2 on Bookworm.
+# CLIP spill detector (torch is large). On the Pi use 64-bit Raspberry Pi OS.
+torch
+transformers
+pillow

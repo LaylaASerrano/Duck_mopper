@@ -221,3 +221,6 @@ __marimo__/
 
 # ESP32 WiFi and broker credentials
 firmware/*/src/secrets.h
+
+# Gateway's message log
+*.db
