@@ -373,12 +373,27 @@ void networkTask(void*){
     WiFi.mode(WIFI_STA);
     WiFi.setAutoReconnect(true);
     WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+    // Some networks (TAMU_IoT) only let in registered devices: this is what to register
+    Serial.printf("WiFi MAC %s, joining %s\n", WiFi.macAddress().c_str(), WIFI_SSID);
     mqtt.setServer(MQTT_HOST, MQTT_PORT);
     mqtt.setCallback(onMqttMessage);
 
     unsigned long lastTry = 0, lastSend = 0;
     bool tried = false;
+    bool hadWifi = false;
+    unsigned long lastWifiMsg = 0;
     for (;;){
+        // Say what the network is doing, so a node that never connects shows why
+        bool wifi = WiFi.status() == WL_CONNECTED;
+        if (wifi != hadWifi){
+            hadWifi = wifi;
+            if (wifi) Serial.printf("WiFi connected, IP %s\n", WiFi.localIP().toString().c_str());
+            else Serial.println("WiFi lost");
+        }
+        if (!wifi && millis() - lastWifiMsg >= RECONNECT_INT){
+            lastWifiMsg = millis();
+            Serial.printf("WiFi: still joining %s (status %d)\n", WIFI_SSID, WiFi.status());
+        }
         if (WiFi.status() == WL_CONNECTED && !mqtt.connected()
                 && (!tried || millis() - lastTry >= RECONNECT_INT)){
             tried = true;
@@ -387,6 +402,11 @@ void networkTask(void*){
                 mqtt.publish(TOPIC_STATUS, "online", true);
                 mqtt.subscribe(TOPIC_CMD, 1);
                 Serial.println("MQTT connected");
+            } else {
+                // -2: nothing answered at MQTT_HOST (wrong IP, or mosquitto not
+                // open to the network); 5: broker wants a password
+                Serial.printf("MQTT: can't connect to %s:%d (state %d), retrying in 5 s\n",
+                              MQTT_HOST, MQTT_PORT, mqtt.state());
             }
         }
         if (mqtt.connected()){
