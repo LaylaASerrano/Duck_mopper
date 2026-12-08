@@ -25,19 +25,23 @@ struct Motor {
     int in1, in2;
 };
 
-Motor frontLeft  = {"front left",  25, 26};   // front driver, motor A
-Motor frontRight = {"front right", 32, 33};   // front driver, motor B
-Motor backLeft   = {"back left",   16, 17};   // back driver, motor B
-Motor backRight  = {"back right",   4, 13};   // back driver, motor A (34/35 can't output)
-Motor* motors[4] = {&frontLeft, &frontRight, &backLeft, &backRight};
+// Variable names must match the real wheel: setLeft()/setRight() group by them.
+Motor backLeft   = {"back left",   25, 26};   // back driver, motor A purple
+Motor backRight  = {"back right",  32, 33};   // back driver, motor B yellow
+Motor frontRight = {"front right", 16, 17};   // front driver, motor B orange
+Motor frontLeft  = {"front left",   4, 13};   // front driver, motor A green
+Motor* motors[4] = {&backLeft, &backRight, &frontRight, &frontLeft};   // menu keys 1-4
 
 // LEDC channels for the motor pins, two per motor in the order above. ESP32Servo
 // gives the three servos channels 0, 1 and 8, and the core silently shares a channel
 // that is already in use, so the motors must stay off those three.
 const int MOTOR_CH[8] = {2, 3, 4, 5, 6, 7, 10, 11};
 
-const int PWM_FREQ = 20000;   // 20 kHz: above hearing, no motor whine
+// 1 kHz: cheap drivers (L298N etc.) switch too slowly for 20 kHz and lose most of
+// their output there. Costs a faint motor hum.
+const int PWM_FREQ = 1000;
 const int PWM_RES  = 8;       // 8-bit: duty 0..255
+const int DRIVE_SPEED = 230;  // 0..255; raise if the wheels still stall
 
 // sensor
 const int TRIG_PIN = 22, ECHO_PIN = 23; // ECHO needs the 5V -> 3.3V divider
@@ -85,10 +89,10 @@ void setLeft(int speed) { setMotor(frontLeft, speed);  setMotor(backLeft, speed)
 void setRight(int speed){ setMotor(frontRight, speed); setMotor(backRight, speed);}
 void drive(int l, int r){ setLeft(l); setRight(r);}
 
-void forward() { drive(180, 180);}
-void backward() { drive(-180, -180);}
-void spinLeft() {drive(-180, 180);}
-void spinRight() {drive(180, -180);}
+void forward()   { drive(DRIVE_SPEED, DRIVE_SPEED);}
+void backward()  { drive(-DRIVE_SPEED, -DRIVE_SPEED);}
+void spinLeft()  { drive(-DRIVE_SPEED, DRIVE_SPEED);}
+void spinRight() { drive(DRIVE_SPEED, -DRIVE_SPEED);}
 void stopBot() {drive(0, 0);}
 
 void setupMotors() {
@@ -419,8 +423,7 @@ void setup(){
     setupMotors();
 
 #ifdef HARDWARE_TEST
-    Serial.println("Setup done. Wheels will spin in 3 s, lift the robot off the ground.");
-    delay(3000);
+    Serial.println("Setup done. Hardware test: type a key in the serial monitor.");
 #else
     startNetwork();
     Serial.println("Setup done. Hold the button 2 s or send MQTT start.");
@@ -453,10 +456,22 @@ void testMove(const char* name, void (*move)()){
 // One wheel at a time, forward then backward, to check wiring and direction.
 void testMotor(Motor& m){
     Serial.printf("-- motor: %s forward\n", m.name);
-    setMotor(m, 180);  delay(800);
+    setMotor(m, DRIVE_SPEED);  delay(800);
     Serial.printf("-- motor: %s backward\n", m.name);
-    setMotor(m, -180); delay(800);
+    setMotor(m, -DRIVE_SPEED); delay(800);
     setMotor(m, 0);    delay(400);
+}
+
+// Power check: adds one more motor every 1.5 s. If the wheels stall once two or
+// three are running, the battery can't supply them all at once.
+void testStagger(){
+    Serial.println("-- stagger: adding one motor every 1.5 s (watch when they stall)");
+    for (int i = 0; i < 4; i++){
+        setMotor(*motors[i], DRIVE_SPEED);
+        Serial.printf("   %d running (added %s)\n", i + 1, motors[i]->name);
+        delay(1500);
+    }
+    stopBot();
 }
 
 void testServo(const char* name, Servo& servo){
@@ -487,24 +502,59 @@ void testScrubbers(unsigned long ms){
 }
 
 // -------- main loop (hardware test build) ----------
-void loop(){
+// Nothing moves until you type a key in the serial monitor. Lift the robot first.
+void printMenu(){
+    Serial.println();
+    Serial.println("== hardware test: type a key ==");
+    for (int i = 0; i < 4; i++) Serial.printf("  %d  motor: %s\n", i + 1, motors[i]->name);
+    Serial.println("  f  all forward     b  all backward");
+    Serial.println("  l  spin left       r  spin right");
+    Serial.println("  g  power check: start motors one at a time");
+    Serial.println("  u  ultrasonic sensor (3 s)");
+    Serial.println("  5  servo: broom    6  servo: sponge 1    7  servo: sponge 2");
+    Serial.println("  c  scrubbers (broom + sponges, 4 s)");
+    Serial.println("  a  run everything in order");
+    Serial.println("  s  stop all        h  this menu");
+}
+
+void runAll(){
     testSensor(3000);
-
     for (Motor* m : motors) testMotor(*m);
-
     testMove("forward", forward);
     testMove("backward", backward);
     testMove("spin left", spinLeft);
     testMove("spin right", spinRight);
-
     testServo("broom", broom_serv);
     testServo("sponge 1", sponge1_serv);
     testServo("sponge 2", sponge2_serv);
-
     testScrubbers(4000);
+}
 
-    Serial.println("== cycle done ==");
-    delay(2000);
+void loop(){
+    static bool menuShown = false;
+    if (!menuShown){ printMenu(); menuShown = true; }
+    if (!Serial.available()) return;
+
+    char key = tolower(Serial.read());
+    switch (key){
+        case '1': case '2': case '3': case '4': testMotor(*motors[key - '1']); break;
+        case 'f': testMove("forward", forward); break;
+        case 'b': testMove("backward", backward); break;
+        case 'l': testMove("spin left", spinLeft); break;
+        case 'r': testMove("spin right", spinRight); break;
+        case 'g': testStagger(); break;
+        case 'u': testSensor(3000); break;
+        case '5': testServo("broom", broom_serv); break;
+        case '6': testServo("sponge 1", sponge1_serv); break;
+        case '7': testServo("sponge 2", sponge2_serv); break;
+        case 'c': testScrubbers(4000); break;
+        case 'a': runAll(); break;
+        case 's': stopBot(); stopSweep(broom); stopSweep(sponge); Serial.println("-- stopped"); break;
+        case 'h': case '?': printMenu(); return;
+        case '\r': case '\n': case ' ': return;   // ignore Enter from line-based monitors
+        default: Serial.printf("unknown key '%c', h for menu\n", key); return;
+    }
+    Serial.println("-- done (h for menu)");
 }
 
 #else
