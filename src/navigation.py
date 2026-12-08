@@ -20,6 +20,7 @@ TOPIC_NODE2_TELEMETRY = "duckmopper/node2/telemetry"
 TOPIC_NAV_CMD         = "duckmopper/nav/cmd"      # from dashboard: "start" / "stop"
 TOPIC_NAV_LOG         = "duckmopper/nav/log"      # what navigation did and why, for the dashboard
 TOPIC_NAV_OBJECT      = "duckmopper/nav/object"   # node 1 saw an object; the dashboard quacks
+TOPIC_NAV_TILT_CHECK  = "duckmopper/nav/tilt_check"  # "on" / "off", retained; dashboard warns on off
 
 LOOP_HZ = 10                    # safety checks per second
 TELEMETRY_TIMEOUT_S = 2.0       # node 2 sends every 0.5 s; this long with nothing = lost
@@ -34,7 +35,11 @@ def parse_json(text):
 
 
 class Navigator:
-    def __init__(self):
+    def __init__(self, tilt_check=True):
+        # False (--no-tilt-check): runs without node 2. A tilt node 2 does report
+        # still stops the robot, but node 2 being silent or missing its IMU doesn't.
+        self.tilt_check = tilt_check
+
         # Latest data: written by the MQTT thread, read by update()
         self.node1_state = "STOPPED"    # from node 1 telemetry
         self.tilted = False             # from node 2 telemetry
@@ -58,7 +63,11 @@ class Navigator:
         # Subscribing here, not in connect(), re-subscribes after a reconnect
         client.subscribe([(TOPIC_NODE1_TELEMETRY, 0), (TOPIC_NODE2_TELEMETRY, 0),
                           (TOPIC_NAV_CMD, 1)])
+        client.publish(TOPIC_NAV_TILT_CHECK, "on" if self.tilt_check else "off",
+                       qos=1, retain=True)
         print("nav: MQTT connected")
+        if not self.tilt_check:
+            self.log("WARNING: tilt check is off (--no-tilt-check)")
 
     def on_message(self, client, userdata, msg):
         text = msg.payload.decode(errors="replace").strip()
@@ -109,9 +118,12 @@ class Navigator:
 
     def unsafe(self):
         """Why it isn't safe to run (a string), or None if it is."""
-        if self.tilted:
+        node2_fresh = time.monotonic() - self.last_node2_s <= TELEMETRY_TIMEOUT_S
+        if self.tilted and (self.tilt_check or node2_fresh):
             return "robot is tilted"
-        if time.monotonic() - self.last_node2_s > TELEMETRY_TIMEOUT_S:
+        if not self.tilt_check:
+            return None
+        if not node2_fresh:
             return "no data from node 2 (tilt sensor)"
         if not self.imu_ok:
             return "node 2's IMU is missing, can't check tilt"
@@ -146,4 +158,6 @@ class Navigator:
 if __name__ == "__main__":
     # Test on its own: start it with
     #   mosquitto_pub -t duckmopper/nav/cmd -m start
-    Navigator().run()
+    # Add --no-tilt-check to run without node 2.
+    import sys
+    Navigator(tilt_check="--no-tilt-check" not in sys.argv).run()

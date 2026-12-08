@@ -1,5 +1,7 @@
 # Entry point on the Pi: starts the gateway, dashboard, vision, and navigation.
 # Run from the repo root:  python src/main.py
+# Without node 2 (bench testing):  python src/main.py --no-tilt-check
+import argparse
 import json
 import threading
 
@@ -54,7 +56,12 @@ def main():
     gateway = Gateway()
     gateway.start()
 
-    nav = Navigator()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--no-tilt-check", action="store_true",
+                        help="let the robot run without node 2 (tilt sensor). Testing only.")
+    args = parser.parse_args()
+
+    nav = Navigator(tilt_check=not args.no_tilt_check)
     stop = threading.Event()
     # Shares nav's MQTT client (publish is thread-safe); daemon so a crash here
     # can't keep the program alive

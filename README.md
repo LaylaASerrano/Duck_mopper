@@ -48,4 +48,5 @@ python src/sound.py                    # plays sounds/quack.mp3 on the speaker
 python src/camera.py                   # saves test.jpg
 python src/detector.py                 # first run downloads CLIP (~600 MB)
 python src/main.py                     # everything; dashboard at http://<pi's IP>:5000
+python src/main.py --no-tilt-check     # same, but Start works without node 2 (testing only)
 ```
